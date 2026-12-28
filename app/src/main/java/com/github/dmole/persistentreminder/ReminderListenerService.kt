@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
-import android.media.RingtoneManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.ConcurrentHashMap
@@ -13,13 +12,13 @@ import java.util.concurrent.ConcurrentHashMap
 class ReminderListenerService : NotificationListenerService() {
 
 	companion object {
-		const val CHANNEL_ID = "missed_reminder_default"
 		const val REMINDER_ID = 1001
 		const val ACTION_DISMISS = "com.github.dmole.persistentreminder.ACTION_DISMISS"
 		const val SILENT_CHANNEL_ID = "missed_reminder_silent"
 	}
 
 	private val activeKeys = ConcurrentHashMap.newKeySet<String>()
+	private val nm by lazy { getSystemService(NotificationManager::class.java) }
 
 	override fun onListenerConnected() {
 		super.onListenerConnected()
@@ -33,11 +32,15 @@ class ReminderListenerService : NotificationListenerService() {
 		if (activeKeys.isNotEmpty()) {
 			postReminder(activeKeys.size)
 			setReminderActive(true)
+		} else {
+			cancelReminder()
+			setReminderActive(false)
 		}
 	}
 
 	override fun onNotificationPosted(sbn: StatusBarNotification) {
 		if (dontPersist(sbn)){
+			onNotificationRemoved(sbn)
 			return
 		}
 		ensureChannel()
@@ -47,10 +50,7 @@ class ReminderListenerService : NotificationListenerService() {
 	}
 
 	override fun onNotificationRemoved(sbn: StatusBarNotification) {
-		if (dontPersist(sbn)){
-			return
-		}
-		activeKeys.remove(sbn.key)
+		if (!activeKeys.remove(sbn.key)) return
 		if (activeKeys.isEmpty()) {
 			cancelReminder()
 			setReminderActive(false)
@@ -70,21 +70,25 @@ class ReminderListenerService : NotificationListenerService() {
 			AlarmReceiver.cancel(this)
 		}
 	}
+
 	private fun bePersistent(sbn: StatusBarNotification): Boolean {
-		return !isOwnReminder(sbn)
-			&& !isMediaNotification(sbn)
-			&& !isOngoing(sbn)
-			&& !isSystemNotification(sbn)
+		return !dontPersist(sbn)
 	}
+
 	private fun dontPersist(sbn: StatusBarNotification): Boolean {
 		return isOwnReminder(sbn)
+			|| isLowPriority(sbn)
 			|| isMediaNotification(sbn)
 			|| isOngoing(sbn)
 			|| isSystemNotification(sbn)
+			|| isGroupSummary(sbn)
 	 }
 
+	private fun isGroupSummary(sbn: StatusBarNotification): Boolean =
+		(sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+
 	private fun isOwnReminder(sbn: StatusBarNotification): Boolean =
-		sbn.packageName == packageName && sbn.id == REMINDER_ID
+		sbn.packageName == packageName
 
 	private fun isMediaNotification(sbn: StatusBarNotification): Boolean {
 		val n = sbn.notification
@@ -107,8 +111,19 @@ class ReminderListenerService : NotificationListenerService() {
 			cat == Notification.CATEGORY_STATUS
 	}
 
+	private fun isLowPriority(sbn: StatusBarNotification): Boolean {
+		val ranking = Ranking()
+		val importance = if (currentRanking?.getRanking(sbn.key, ranking) == true) {
+			ranking.importance
+		} else {
+			NotificationManager.IMPORTANCE_UNSPECIFIED
+		}
+		return (importance != NotificationManager.IMPORTANCE_UNSPECIFIED &&
+			importance <= NotificationManager.IMPORTANCE_LOW) ||
+			sbn.notification.priority <= Notification.PRIORITY_MIN
+	}
+
 	private fun ensureChannel() {
-		val nm = getSystemService(NotificationManager::class.java)
 		if (nm.getNotificationChannel(SILENT_CHANNEL_ID) == null) {
 			val channel = NotificationChannel(
 				SILENT_CHANNEL_ID,
@@ -142,10 +157,10 @@ class ReminderListenerService : NotificationListenerService() {
 			.setDeleteIntent(deletePendingIntent)
 			.build()
 
-		getSystemService(NotificationManager::class.java).notify(REMINDER_ID, notification)
+		nm.notify(REMINDER_ID, notification)
 	}
 
 	private fun cancelReminder() {
-		getSystemService(NotificationManager::class.java).cancel(REMINDER_ID)
+		nm.cancel(REMINDER_ID)
 	}
 }
