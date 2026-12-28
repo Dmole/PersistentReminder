@@ -1,6 +1,7 @@
 # PersistentReminder
 
-Make a sound once a minute until all notifications are dismissed.
+Make a sound once a minute until notifications are dismissed.
+Tiny (28K) and vibe coded with Grok.
 
 ## Setup
 ```text

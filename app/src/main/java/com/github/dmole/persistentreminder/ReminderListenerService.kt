@@ -26,7 +26,7 @@ class ReminderListenerService : NotificationListenerService() {
         ensureChannel()
         activeKeys.clear()
         activeNotifications?.forEach { sbn ->
-            if (!isOwnReminder(sbn)) {
+            if (bePersistent(sbn)) {
                 activeKeys.add(sbn.key)
             }
         }
@@ -37,7 +37,9 @@ class ReminderListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (isOwnReminder(sbn)) return
+        if (dontPersist(sbn)){
+            return
+        }
         ensureChannel()
         activeKeys.add(sbn.key)
         postReminder(activeKeys.size)
@@ -45,7 +47,9 @@ class ReminderListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (isOwnReminder(sbn)) return
+        if (dontPersist(sbn)){
+            return
+        }
         activeKeys.remove(sbn.key)
         if (activeKeys.isEmpty()) {
             cancelReminder()
@@ -66,9 +70,42 @@ class ReminderListenerService : NotificationListenerService() {
 		AlarmReceiver.cancel(this)
 	    }
 	}
+    private fun bePersistent(sbn: StatusBarNotification): Boolean {
+        return !isOwnReminder(sbn)
+		&& !isMediaNotification(sbn)
+		&& !isOngoing(sbn)
+		&& !isSystemNotification(sbn)
+    }
+    private fun dontPersist(sbn: StatusBarNotification): Boolean {
+	    return isOwnReminder(sbn)
+	    	|| isMediaNotification(sbn)
+		|| isOngoing(sbn)
+		|| isSystemNotification(sbn)
+     }
 
     private fun isOwnReminder(sbn: StatusBarNotification): Boolean =
         sbn.packageName == packageName && sbn.id == REMINDER_ID
+
+    private fun isMediaNotification(sbn: StatusBarNotification): Boolean {
+        val n = sbn.notification
+        return n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION) ||
+            n.category == Notification.CATEGORY_TRANSPORT
+    }
+
+    private fun isOngoing(sbn: StatusBarNotification): Boolean {
+        val flags = sbn.notification.flags
+        return (flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
+            (flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
+    }
+
+    private fun isSystemNotification(sbn: StatusBarNotification): Boolean {
+        val pkg = sbn.packageName
+        val cat = sbn.notification.category
+        return pkg == "android" ||
+            pkg == "com.android.systemui" ||
+            cat == Notification.CATEGORY_SYSTEM ||
+            cat == Notification.CATEGORY_STATUS
+    }
 
     private fun ensureChannel() {
         val nm = getSystemService(NotificationManager::class.java)
